@@ -1,0 +1,401 @@
+// Prisma schema for OtakuHub anime forum
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String   @id @default(cuid())
+  email             String   @unique
+  username          String   @unique
+  displayName       String?
+  avatar            String?
+  bio               String?
+  discordHandle     String?
+  socialLinks       Json?    // {twitter, instagram, mal, etc}
+  joinedAt          DateTime @default(now())
+  lastSeen          DateTime @default(now())
+  
+  // Gamification
+  xp                Int      @default(0)
+  level             Int      @default(1)
+  title             String?  // e.g., "Otaku Sensei", "Theory Master"
+  
+  // Preferences
+  emailNotifications Boolean @default(true)
+  darkMode          Boolean @default(true)
+  
+  // OAuth accounts
+  googleId          String?  @unique
+  discordId         String?  @unique
+  
+  // Relations
+  accounts          Account[]
+  sessions          Session[]
+  threads           Thread[]
+  posts             Post[]
+  likes             Like[]
+  badges            UserBadge[]
+  followers         Follow[] @relation("UserFollowers")
+  following         Follow[] @relation("UserFollowing")
+  sentMessages      PrivateMessage[] @relation("MessageSender")
+  receivedMessages  PrivateMessage[] @relation("MessageReceiver")
+  reports           Report[]
+  moderationActions ModerationAction[]
+  
+  // Moderation
+  role              Role     @default(USER)
+  isBanned          Boolean  @default(false)
+  isMuted           Boolean  @default(false)
+  mutedUntil        DateTime?
+  banReason         String?
+  
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  icon        String?  // Lucide icon name
+  color       String   @default("#6366f1")
+  order       Int      @default(0)
+  parentId    String?
+  isArchived  Boolean  @default(false)
+  
+  parent      Category? @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  threads     Thread[]
+  
+  @@map("categories")
+}
+
+model Thread {
+  id           String   @id @default(cuid())
+  title        String
+  slug         String   @unique
+  content      String   @db.Text
+  authorId     String
+  categoryId   String
+  isPinned     Boolean  @default(false)
+  isLocked     Boolean  @default(false)
+  isAnnouncement Boolean @default(false)
+  isFeatured   Boolean  @default(false)
+  views        Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lastPostAt   DateTime @default(now())
+  
+  author       User     @relation(fields: [authorId], references: [id])
+  category     Category @relation(fields: [categoryId], references: [id])
+  posts        Post[]
+  tags         ThreadTag[]
+  likes        Like[]
+  poll         Poll?
+  
+  @@map("threads")
+}
+
+model Post {
+  id          String   @id @default(cuid())
+  content     String   @db.Text
+  authorId    String
+  threadId    String
+  parentId    String?  // For nested replies
+  isEdited    Boolean  @default(false)
+  editReason  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  author      User     @relation(fields: [authorId], references: [id])
+  thread      Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  parent      Post?    @relation("PostReplies", fields: [parentId], references: [id])
+  replies     Post[]   @relation("PostReplies")
+  likes       Like[]
+  attachments MediaAttachment[]
+  editHistory PostEditHistory[]
+  
+  @@map("posts")
+}
+
+model PostEditHistory {
+  id        String   @id @default(cuid())
+  postId    String
+  content   String   @db.Text
+  reason    String?
+  editedAt  DateTime @default(now())
+  editedBy  String
+  
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  @@map("post_edit_history")
+}
+
+model Tag {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  color       String   @default("#6366f1")
+  description String?
+  
+  threads     ThreadTag[]
+  
+  @@map("tags")
+}
+
+model ThreadTag {
+  threadId String
+  tagId    String
+  
+  thread   Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  tag      Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  
+  @@id([threadId, tagId])
+  @@map("thread_tags")
+}
+
+model Like {
+  id       String @id @default(cuid())
+  userId   String
+  threadId String?
+  postId   String?
+  
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  thread   Thread? @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  post     Post?   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, threadId])
+  @@unique([userId, postId])
+  @@map("likes")
+}
+
+model Follow {
+  id          String @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+  
+  follower    User @relation("UserFollowers", fields: [followerId], references: [id], onDelete: Cascade)
+  following   User @relation("UserFollowing", fields: [followingId], references: [id], onDelete: Cascade)
+  
+  @@unique([followerId, followingId])
+  @@map("follows")
+}
+
+model PrivateMessage {
+  id         String   @id @default(cuid())
+  content    String   @db.Text
+  senderId   String
+  receiverId String
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  
+  sender     User     @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User     @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  
+  @@map("private_messages")
+}
+
+model Badge {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String
+  icon        String   // Lucide icon name
+  color       String   @default("#6366f1")
+  requirement String?  // Description of how to earn
+  isCustom    Boolean  @default(false) // Admin-created badges
+  
+  users       UserBadge[]
+  
+  @@map("badges")
+}
+
+model UserBadge {
+  id        String   @id @default(cuid())
+  userId    String
+  badgeId   String
+  earnedAt  DateTime @default(now())
+  awardedBy String?  // Admin who awarded custom badge
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badge     Badge    @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, badgeId])
+  @@map("user_badges")
+}
+
+model Poll {
+  id        String   @id @default(cuid())
+  threadId  String   @unique
+  question  String
+  options   Json     // Array of poll options
+  votes     PollVote[]
+  expiresAt DateTime?
+  
+  thread    Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  
+  @@map("polls")
+}
+
+model PollVote {
+  id       String @id @default(cuid())
+  pollId   String
+  userId   String
+  optionId Int    // Index of selected option
+  
+  poll     Poll   @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([pollId, userId])
+  @@map("poll_votes")
+}
+
+model MediaAttachment {
+  id        String   @id @default(cuid())
+  postId    String
+  filename  String
+  originalName String
+  mimeType  String
+  size      Int
+  url       String
+  thumbnailUrl String?
+  width     Int?
+  height    Int?
+  createdAt DateTime @default(now())
+  
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  @@map("media_attachments")
+}
+
+model Report {
+  id        String   @id @default(cuid())
+  reporterId String
+  threadId  String?
+  postId    String?
+  userId    String?  // Reported user
+  reason    String
+  description String?
+  status    ReportStatus @default(PENDING)
+  createdAt DateTime @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?
+  
+  reporter  User     @relation(fields: [reporterId], references: [id])
+  
+  @@map("reports")
+}
+
+model ModerationAction {
+  id        String   @id @default(cuid())
+  moderatorId String
+  targetUserId String?
+  threadId  String?
+  postId    String?
+  action    ModAction
+  reason    String
+  duration  Int?     // In hours for temporary actions
+  createdAt DateTime @default(now())
+  
+  moderator User     @relation(fields: [moderatorId], references: [id])
+  
+  @@map("moderation_actions")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  data      Json?    // Additional context data
+  createdAt DateTime @default(now())
+  
+  @@map("notifications")
+}
+
+model Event {
+  id          String   @id @default(cuid())
+  title       String
+  description String   @db.Text
+  startDate   DateTime
+  endDate     DateTime?
+  categoryId  String?
+  isActive    Boolean  @default(true)
+  bannerImage String?
+  rules       String?  @db.Text
+  
+  category    Category? @relation(fields: [categoryId], references: [id])
+  
+  @@map("events")
+}
+
+// Enums
+enum Role {
+  USER
+  TRUSTED
+  MODERATOR
+  ADMIN
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
+
+enum ModAction {
+  WARN
+  MUTE
+  BAN
+  DELETE_POST
+  DELETE_THREAD
+  LOCK_THREAD
+  PIN_THREAD
+}
+
+enum NotificationType {
+  MENTION
+  REPLY
+  LIKE
+  FOLLOW
+  PRIVATE_MESSAGE
+  MODERATOR_MESSAGE
+  BADGE_EARNED
+}
